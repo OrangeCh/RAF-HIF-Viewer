@@ -726,23 +726,66 @@ struct PhotoContextMenu: View {
         Button(L.t("拷贝文件名")) { PhotoActions.copyName(pair) }
         Button(L.t("在访达中显示")) { PhotoActions.revealInFinder(pair) }
         Divider()
-        Button(L.t("添加到相册")) {
-            guard let url = model.copySourceURL(for: pair) else { return }
-            model.show(toast: L.t("正在添加到相册…"))
-            PhotosImport.add(url) { result in
-                switch result {
-                case .added:
-                    model.show(toast: L.t("已添加到相册"))
-                case .denied:
-                    model.show(toast: L.t("没有照片图库的写入权限"))
-                case .failed(let msg):
-                    model.show(toast: L.f("添加失败：%@", msg))
-                }
+        // 两级菜单：可以只加 HIF、只加 RAF，或两个都加。
+        // 不能只给一个入口 —— 该加哪张、加几张，得由用户说了算。
+        Menu(L.t("添加到相册")) {
+            Button(L.t("添加 HIF")) { addPhotos(.hif) }
+                .disabled(!PhotosPick.hif.available(pair))
+            Button(L.t("添加 RAF")) { addPhotos(.raf) }
+                .disabled(!PhotosPick.raf.available(pair))
+            if pair.jpg != nil {
+                Button(L.t("添加 JPG")) { addPhotos(.jpg) }
             }
+            Divider()
+            Button(L.t("两个都加")) { addPhotos(.both) }
+                .disabled(!PhotosPick.both.available(pair))
         }
         Divider()
         Button(L.t("移入废纸篓"), role: .destructive) { model.requestTrash(pair) }
             .disabled([pair.raf, pair.hif, pair.jpg].allSatisfy { $0 == nil })
+    }
+
+    /// 把某个选项对应的文件加入「照片」图库。
+    private func addPhotos(_ pick: PhotosPick) {
+        let urls = pick.urls(pair)
+        guard !urls.isEmpty else { return }
+        model.show(toast: L.t("正在添加到相册…"))
+        PhotosImport.add(urls) { result in
+            switch result {
+            case .added:
+                model.show(toast: L.t("已添加到相册"))
+            case .denied:
+                model.show(toast: L.t("没有照片图库的写入权限"))
+            case .failed(let msg):
+                model.show(toast: L.f("添加失败：%@", msg))
+            }
+        }
+    }
+}
+
+/// 「添加到相册」子菜单里的四个选项，以及各自对应哪些文件。
+/// 抽成纯函数是为了能直接测 —— 菜单本身点不了。
+enum PhotosPick: String, CaseIterable {
+    case hif, raf, jpg, both
+
+    /// 这个选项对这张照片是否可用
+    func available(_ p: PhotoPair) -> Bool {
+        switch self {
+        case .hif:  return p.hif != nil
+        case .raf:  return p.raf != nil
+        case .jpg:  return p.jpg != nil
+        case .both: return p.raf != nil && p.hif != nil   // 两个都加，得两个都在
+        }
+    }
+
+    /// 这个选项要加哪些文件
+    func urls(_ p: PhotoPair) -> [URL] {
+        switch self {
+        case .hif:  return [p.hif].compactMap { $0 }
+        case .raf:  return [p.raf].compactMap { $0 }
+        case .jpg:  return [p.jpg].compactMap { $0 }
+        case .both: return [p.raf, p.hif].compactMap { $0 }
+        }
     }
 }
 

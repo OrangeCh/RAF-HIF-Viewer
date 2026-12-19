@@ -136,7 +136,7 @@ DSCF0001.RAF
 | 拷贝图片 | 把图片本身放进剪贴板，可直接粘进聊天窗口 |
 | 拷贝文件名 | 把这张的 RAF + HIF 文件名复制到剪贴板 |
 | 在访达中显示 | 在访达里选中该照片的 RAF（没有则 HIF / JPG） |
-| 添加到相册 | 用 Photos 框架加入「照片」App 的图库 |
+| 添加到相册 | 子菜单：添加 HIF / 添加 RAF / 两个都加（用 Photos 框架加入「照片」App 的图库）|
 | 移入废纸篓 | 把这张的文件移入废纸篓，受「删除前确认」开关约束 |
 
 ### 拷贝图片
@@ -147,9 +147,25 @@ DSCF0001.RAF
 
 长边**限制到 4096**（实测 4096×2731 / 14 MB）。全尺寸 7728×5152 有 4000 万像素，编码慢、粘贴目标多半还要再压一遍，不划算。编码放在后台线程，界面不会卡。
 
-### 添加到相册
+### 添加到相册（子菜单）
 
-用 `PHAssetResourceCreationOptions` 的 **`shouldMoveFile = false`**（显式写出，绝不移动原片），并只申请 `.addOnly` 权限 —— 请求的权限越少越容易通过。
+右键 →「添加到相册」是一个**两级菜单**：
+
+| 子菜单项 | 加什么 |
+|---|---|
+| 添加 HIF | 只加 HIF 一张 |
+| 添加 RAF | 只加 RAF 一张（Photos 里作为 RAW 素材）|
+| 添加 JPG | 只有这张是 JPG 时才出现 |
+| 两个都加 | RAF + HIF **两个文件**，在同一笔 `performChanges` 里 |
+
+- 缺哪个就置灰哪个（只有 RAF 时「添加 HIF」和「两个都加」灰掉）
+- 两个都加是**原子**的：一次 performChanges 里建两个 `PHAssetCreationRequest`，
+  要么都进图库，要么都不进
+- 注意：Photos 里会变成**两张独立的照片**，不会自动关联成「同一张的 RAW+JPEG」
+
+原「添加到相册」的单个入口已改成这个子菜单 —— 到底加哪张、加几张，交给用户选。
+
+加的时候用 `PHAssetResourceCreationOptions` 的 **`shouldMoveFile = false`**（显式写出，绝不移动原片），并只申请 `.addOnly` 权限 —— 请求的权限越少越容易通过。
 
 ⚠️ **Info.plist 里必须有 `NSPhotoLibraryAddUsageDescription`**，否则一请求权限就被系统直接终止（不是报错，是崩）。`build.sh` 已加上。
 

@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 APPNAME="RAF-HIF 对照查看器"
 EXE="RAFHIFViewer"
 BUNDLE_ID="local.rafhif.viewer"
-VERSION="1.1.1"
+VERSION="1.1.2"
 TARGET_OS="14.0"
 
 OUT="$ROOT/build"

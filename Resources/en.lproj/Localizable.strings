@@ -122,3 +122,8 @@
 "未知错误" = "Unknown error";
 "向左旋转 90°" = "Rotate Left 90°";
 "向右旋转 90°" = "Rotate Right 90°";
+"添加 HIF" = "Add HIF";
+"添加 RAF" = "Add RAF";
+"添加 JPG" = "Add JPG";
+"两个都加" = "Add Both";
+"没有可添加的文件" = "No files to add";
