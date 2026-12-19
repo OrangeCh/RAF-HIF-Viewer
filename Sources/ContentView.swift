@@ -48,6 +48,8 @@ final class AppModel: ObservableObject {
 
     @Published var zoom: CGFloat = 1           // 1 = 适应窗口
     @Published var pan: CGSize = .zero
+    /// 每张照片各自的查看旋转角，key 是 PhotoPair.id。只影响显示，不写回文件。
+    @Published private(set) var rotations: [String: Int] = [:]
     @Published var blend: CGFloat = 0           // 0 = RAF, 1 = HIF
     @Published var autoBlink = false
     @Published var blinkPhase = false
@@ -107,16 +109,39 @@ final class AppModel: ObservableObject {
         return currentPairs.firstIndex { $0.id == id }
     }
 
+    /// 当前照片的查看旋转角（顺时针 0 / 90 / 180 / 270）。
+    /// 每张照片单独记 —— 切到别的照片不受影响，切回来还在。
+    var rotation: Int {
+        guard let id = selectedPairID else { return 0 }
+        return rotations[id] ?? 0
+    }
+
+    /// 旋转当前照片。
+    ///
+    /// 只影响「看」—— 不写回文件、也不改 EXIF。写回文件是不可逆的，
+    /// 而这个工具的删除都还能撤销，旋转更不该偷偷改原片。
+    func rotate(by degrees: Int) {
+        guard let id = selectedPairID else { return }
+        rotations[id] = ((rotations[id] ?? 0) + degrees % 360 + 360) % 360
+        clampPan()            // 旋转后可见区域的形状变了，平移范围跟着变
+    }
+
+    /// 旋转之后显示的像素尺寸（90° / 270° 时宽高互换）
+    private var displayedNativeSize: CGSize? {
+        let n = nativeSize ?? imageA.map { CGSize(width: $0.width, height: $0.height) }
+                             ?? imageB.map { CGSize(width: $0.width, height: $0.height) }
+        guard let n, n.width > 0, n.height > 0 else { return nil }
+        return CanvasNSView.displayedSize(n, rotation: rotation)
+    }
+
     /// 适应窗口时，1 个**原图**像素占几个点。
     /// 必须用原图尺寸而不是解码后的尺寸 —— 解码尺寸随缩放变化，
     /// 拿它算会让同一个缩放级别读出不同的比例，也会让「100% 像素」按错的比例走。
     func fitScale() -> CGFloat {
         let ps = layout.paneSize
-        guard ps.width > 1, ps.height > 1 else { return 1 }
-        let n = nativeSize ?? imageA.map { CGSize(width: $0.width, height: $0.height) }
-                             ?? imageB.map { CGSize(width: $0.width, height: $0.height) }
-        guard let n, n.width > 0, n.height > 0 else { return 1 }
-        return min(ps.width / n.width, ps.height / n.height)
+        guard ps.width > 1, ps.height > 1, let d = displayedNativeSize else { return 1 }
+        // 旋转 90°/270° 后宽高互换，"适应窗口"的比例也跟着变
+        return min(ps.width / d.width, ps.height / d.height)
     }
 
     /// 实际像素显示比例，1.0 = 100%（1 个原图像素 = 1 个屏幕点）
@@ -216,10 +241,14 @@ final class AppModel: ObservableObject {
         let newZoom = clampZoom(zoom * factor)
         guard abs(newZoom - zoom) > 0.0001 else { return }
         if let img = imageA ?? imageB {
+            // 锚点几何只关心「图上那块矩形在屏幕上的位置」，
+            // 所以这里要传旋转后的尺寸，而不是原图宽高。
+            let shown = CanvasNSView.displayedSize(
+                CGSize(width: img.width, height: img.height), rotation: rotation)
             pan = CanvasNSView.anchoredPan(
                 currentZoom: zoom, newZoom: newZoom, currentPan: pan,
                 anchor: anchor, viewSize: layout.paneSize,
-                imageSize: CGSize(width: img.width, height: img.height))
+                imageSize: shown)
         }
         zoom = newZoom
         clampPan()
@@ -243,10 +272,13 @@ final class AppModel: ObservableObject {
     func clampPan() {
         guard zoom > 1 else { pan = .zero; return }
         let ps = layout.paneSize
-        guard ps.width > 1, ps.height > 1 else { return }
-        // 图层在 zoom 倍下占据的尺寸就是 画布尺寸 × zoom，与解码精度无关
-        let mx = max(0, ps.width  * (zoom - 1) / 2 + 40)
-        let my = max(0, ps.height * (zoom - 1) / 2 + 40)
+        guard ps.width > 1, ps.height > 1, let d = displayedNativeSize else { return }
+        // 图层在 zoom 倍下占据的尺寸 = 显示像素尺寸 × (fitScale × zoom)。
+        // 不能再用「画布宽 × zoom」—— 那只在宽度受限时才对；
+        // 旋转之后宽高互换，这个假定多半不再成立。
+        let dw = d.width * pixelScale, dh = d.height * pixelScale
+        let mx = max(0, (dw - ps.width) / 2 + 40)
+        let my = max(0, (dh - ps.height) / 2 + 40)
         pan = CGSize(width: min(max(pan.width, -mx), mx),
                      height: min(max(pan.height, -my), my))
     }
@@ -500,6 +532,12 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .trashRequested)) { _ in
             model.requestTrash()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .rotateLeftRequested)) { _ in
+            model.rotate(by: -90)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .rotateRightRequested)) { _ in
+            model.rotate(by: 90)
         }
     }
 }
@@ -946,6 +984,15 @@ struct DetailView: View {
             .foregroundStyle(.secondary).frame(width: 86, alignment: .trailing)
     }
 
+    @ViewBuilder private var rotateButtons: some View {
+        Button { model.rotate(by: -90) } label: { Image(systemName: "rotate.left") }
+            .help(L.t("向左旋转 90°"))
+            .disabled(model.currentPair == nil)
+        Button { model.rotate(by: 90) } label: { Image(systemName: "rotate.right") }
+            .help(L.t("向右旋转 90°"))
+            .disabled(model.currentPair == nil)
+    }
+
     @ViewBuilder private var zoomButtons: some View {
         Button { model.setZoom(1) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
             .help("适应窗口")
@@ -997,6 +1044,7 @@ struct DetailView: View {
         HStack(spacing: 8) {
             blinkToggles
             zoomReadout
+            rotateButtons
             zoomButtons
             Divider().frame(height: 14)
             undoButton
@@ -1008,6 +1056,7 @@ struct DetailView: View {
 
     private var compactControls: some View {
         HStack(spacing: 8) {
+            rotateButtons
             zoomButtons
             Divider().frame(height: 14)
             trashButton
@@ -1064,7 +1113,7 @@ struct ComparePane: View {
             PaneLabel(title: title, subtitle: subtitle, tint: tint)
             ZStack {
                 CanvasPane(imageA: image, imageB: nil, showA: true, showB: false,
-                           zoom: model.zoom, pan: model.pan,
+                           zoom: model.zoom, pan: model.pan, rotation: model.rotation,
                            onCtrlScrollZoom: { f, a in model.applyScrollZoom(factor: f, anchor: a) },
                            onScrollStep: { d in model.step(d) })
                 if missing {
@@ -1092,14 +1141,14 @@ struct BlinkPane: View {
                 if model.showDiff {
                     CanvasPane(imageA: model.diffImage, imageB: nil,
                                showA: true, showB: false,
-                               zoom: model.zoom, pan: model.pan,
+                               zoom: model.zoom, pan: model.pan, rotation: model.rotation,
                                onCtrlScrollZoom: { f, a in model.applyScrollZoom(factor: f, anchor: a) },
                            onScrollStep: { d in model.step(d) })
                     if model.diffImage == nil { ProgressView().controlSize(.small) }
                 } else {
                     CanvasPane(imageA: model.imageA, imageB: model.imageB,
                                blend: model.blend, showA: true, showB: true,
-                               zoom: model.zoom, pan: model.pan,
+                               zoom: model.zoom, pan: model.pan, rotation: model.rotation,
                                onCtrlScrollZoom: { f, a in model.applyScrollZoom(factor: f, anchor: a) },
                            onScrollStep: { d in model.step(d) })
                 }
@@ -1151,7 +1200,7 @@ struct SoloPane: View {
             ZStack {
                 CanvasPane(imageA: currentImage,
                            imageB: nil, showA: true, showB: false,
-                           zoom: model.zoom, pan: model.pan,
+                           zoom: model.zoom, pan: model.pan, rotation: model.rotation,
                            onCtrlScrollZoom: { f, a in model.applyScrollZoom(factor: f, anchor: a) },
                            onScrollStep: { d in model.step(d) })
                 if isMissing {

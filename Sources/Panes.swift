@@ -28,6 +28,19 @@ final class CanvasNSView: NSView {
     var zoom: CGFloat = 1 { didSet { needsLayout = true } }
     var pan: CGSize = .zero { didSet { needsLayout = true } }
 
+    /// 查看旋转角：顺时针 0 / 90 / 180 / 270。
+    ///
+    /// 用 CALayer 的 transform 转，而不是把 CGImage 重新画一遍 ——
+    /// 后者要把几千万像素过一遍 CPU，还要多占一份内存，转一下就会卡住。
+    var rotation: Int = 0 { didSet { needsLayout = true } }
+
+    /// 旋转之后在画布上呈现的宽高：90° / 270° 时宽高互换。
+    ///
+    /// 适应窗口、缩放锚点、平移边界都得按这个尺寸算，不能再用原图的宽高。
+    static func displayedSize(_ size: CGSize, rotation: Int) -> CGSize {
+        rotation % 180 == 0 ? size : CGSize(width: size.height, height: size.width)
+    }
+
     /// Ctrl + 滚轮缩放的回调：(缩放倍率, 光标在视图内的位置)。
     ///
     /// 只传倍率和锚点，**不在这里算新 zoom** —— 视图的 zoom 是 SwiftUI 传下来的副本，
@@ -157,24 +170,34 @@ final class CanvasNSView: NSView {
         super.layout()
         guard let img = referenceImage, bounds.width > 1, bounds.height > 1 else {
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            layerA.frame = .zero; layerB.frame = .zero
+            layerA.bounds = .zero; layerB.bounds = .zero
             CATransaction.commit()
             return
         }
         let iw = CGFloat(img.width), ih = CGFloat(img.height)
         let vw = bounds.width, vh = bounds.height
-        let fit = min(vw / iw, vh / ih)
+
+        // 旋转 90°/270° 时，画布上看到的是一个宽高互换的矩形
+        let disp = Self.displayedSize(CGSize(width: iw, height: ih), rotation: rotation)
+        let fit = min(vw / disp.width, vh / disp.height)
         let ds = fit * zoom
-        let dw = iw * ds, dh = ih * ds
-        let x = (vw - dw) / 2 + pan.width
+
+        // 图层的 bounds 始终是「未旋转」的图尺寸，朝向交给 transform。
+        let w = iw * ds, h = ih * ds
+        let cx = vw / 2 + pan.width
         // 视图未翻转（原点左下），拖拽向下为 pan.height > 0，因此 y 取负
-        let y = (vh - dh) / 2 - pan.height
+        let cy = vh / 2 - pan.height
+        // 平面坐标里正角度是逆时针，要顺时针转就得取负
+        let angle = -CGFloat(rotation) * .pi / 180
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let f = CGRect(x: x, y: y, width: dw, height: dh)
-        layerA.frame = f
-        layerB.frame = f
+        for l in [layerA, layerB] {
+            l.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            l.bounds = CGRect(x: 0, y: 0, width: w, height: h)
+            l.position = CGPoint(x: cx, y: cy)
+            l.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
+        }
         CATransaction.commit()
     }
 }
@@ -188,6 +211,8 @@ struct CanvasPane: NSViewRepresentable {
     var showB: Bool = false
     var zoom: CGFloat = 1
     var pan: CGSize = .zero
+    /// 查看旋转角：顺时针 0 / 90 / 180 / 270
+    var rotation: Int = 0
     /// Ctrl + 滚轮缩放：(倍率, 锚点)
     var onCtrlScrollZoom: ((CGFloat, CGPoint) -> Void)? = nil
     /// 普通滚轮翻页：(+1 下一张 / -1 上一张)
@@ -205,6 +230,7 @@ struct CanvasPane: NSViewRepresentable {
         v.showB = showB
         v.zoom = zoom
         v.pan = pan
+        v.rotation = rotation
     }
 }
 

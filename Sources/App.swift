@@ -40,6 +40,16 @@ struct RAFHIFViewerApp: App {
                     Text("快").tag(2)
                     Text("最快").tag(3)
                 }
+                Divider()
+                // 快捷键与「预览」一致：⌘L 左转，⌘R 右转
+                Button("向左旋转 90°") {
+                    NotificationCenter.default.post(name: .rotateLeftRequested, object: nil)
+                }
+                .keyboardShortcut("l", modifiers: .command)
+                Button("向右旋转 90°") {
+                    NotificationCenter.default.post(name: .rotateRightRequested, object: nil)
+                }
+                .keyboardShortcut("r", modifiers: .command)
             }
 
             // 删除：同时处理 RAF 与 HIF

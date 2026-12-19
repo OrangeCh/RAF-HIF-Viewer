@@ -80,6 +80,13 @@ def main():
         secrets += [p for p in mid if len(p) >= 3]
         secrets.append(rel)
 
+    # 仓库不在 home 下面时（例：仓库在移动硬盘 /Volumes/xxx/...，而 HOME 是
+    # /Users/xxx），上面的 relpath 以 ".." 开头会被跳过 —— 一段也清不掉。
+    # 所以再按仓库的**绝对路径**补一遍：同样去掉最后一段（仓库名是公开的）。
+    repo_parts = repo.strip("/").split("/")
+    secrets += [p for p in repo_parts[:-1] if len(p) >= 3 and p not in skip]
+    secrets.append("/".join(repo_parts[:-1]))
+
     secrets += extra
 
     if not os.path.exists(path):

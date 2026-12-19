@@ -6,4 +6,6 @@ extension Notification.Name {
     static let openFolderRequested = Notification.Name("openFolderRequested")
     static let undoTrashRequested  = Notification.Name("undoTrashRequested")
     static let trashRequested      = Notification.Name("trashRequested")
+    static let rotateLeftRequested  = Notification.Name("rotateLeftRequested")
+    static let rotateRightRequested = Notification.Name("rotateRightRequested")
 }
