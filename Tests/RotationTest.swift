@@ -129,6 +129,67 @@ struct RotationTest {
         }
         check(worst < 0.01, "旋转 90° 后 \(anchors.count * pairs.count) 组锚点误差 < 0.01 像素",
               String(format: "最大 %.4f px", worst))
+
+        print("\n═══ 5. 旋转动画 ═══")
+        // 注意：隐式动画只有在图层真的显示在屏幕上时 CA 才会建出来 ——
+        // 没窗口的图层 animationKeys 永远是空的。所以这里要开一个窗口。
+        let av = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let awin = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        awin.contentView = av
+        av.imageA = solidImage(200, 100)
+        av.zoom = 1
+        awin.orderFront(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        av.layout()
+        guard let al = av.layer?.sublayers?.first else { check(false, "取不到图层"); return }
+
+        // 用户主动旋转（epoch 变了）→ 应该带动画
+        av.rotationEpoch = 1
+        av.rotation = 90
+        av.layout()
+        let keys = (al.animationKeys() ?? []).map { $0 }
+        check(keys.contains(where: { $0.contains("transform") }),
+              "旋转时 transform 有动画", "animationKeys: \(keys)")
+        if let a = al.animation(forKey: "transform") {
+            check(abs(a.duration - CanvasNSView.rotationDuration) < 0.001,
+                  "时长 \(CanvasNSView.rotationDuration)s", "\(a.duration)")
+        }
+
+        // 再 layout 一次（几何没变，也没再转）→ 不能把动画取消掉
+        av.layout()
+        check((al.animationKeys() ?? []).contains(where: { $0.contains("transform") }),
+              "重复 layout 不会打断正在播的动画")
+
+        // 缩放引起的 layout 不该有动画（拖拽要跟手）—— 就用同一个窗口里的图层
+        av.rotationEpoch = 2; av.rotation = 0
+        av.layout()
+        // 等这一段动画播完（0.22s），否则 animationKeys 里还挂着上一段
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        check((al.animationKeys() ?? []).isEmpty, "动画播完就清掉了",
+              "animationKeys: \(al.animationKeys() ?? [])")
+        av.zoom = 2
+        av.layout()
+        let zk = (al.animationKeys() ?? [])
+        check(!zk.contains(where: { $0.contains("transform") }),
+              "缩放不触发动画", "animationKeys: \(zk)")
+
+        // 换照片时旋转角变化（epoch 没变）→ 不应该有动画
+        let pv = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let pwin = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        pwin.contentView = pv
+        pv.imageA = solidImage(200, 100)
+        pwin.orderFront(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        pv.layout()
+        pv.rotation = 90            // epoch 不变
+        pv.layout()
+        let pk = (pv.layer?.sublayers?.first?.animationKeys() ?? [])
+        check(!pk.contains(where: { $0.contains("transform") }),
+              "换照片导致的旋转变化不放动画", "animationKeys: \(pk)")
+
+        awin.orderOut(nil); pwin.orderOut(nil)
     }
 
     @MainActor

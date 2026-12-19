@@ -50,6 +50,9 @@ final class AppModel: ObservableObject {
     @Published var pan: CGSize = .zero
     /// 每张照片各自的查看旋转角，key 是 PhotoPair.id。只影响显示，不写回文件。
     @Published private(set) var rotations: [String: Int] = [:]
+    /// 每次「用户主动旋转」时 +1。画布据此判断这次旋转要不要放动画 ——
+    /// 换照片导致的旋转角变化（每张各自记着）不该有动画。
+    @Published private(set) var rotationEpoch: Int = 0
     @Published var blend: CGFloat = 0           // 0 = RAF, 1 = HIF
     @Published var autoBlink = false
     @Published var blinkPhase = false
@@ -123,6 +126,7 @@ final class AppModel: ObservableObject {
     func rotate(by degrees: Int) {
         guard let id = selectedPairID else { return }
         rotations[id] = ((rotations[id] ?? 0) + degrees % 360 + 360) % 360
+        rotationEpoch += 1
         clampPan()            // 旋转后可见区域的形状变了，平移范围跟着变
     }
 
@@ -1113,7 +1117,7 @@ struct ComparePane: View {
             PaneLabel(title: title, subtitle: subtitle, tint: tint)
             ZStack {
                 CanvasPane(imageA: image, imageB: nil, showA: true, showB: false,
-                           zoom: model.zoom, pan: model.pan, rotation: model.rotation,
+                           zoom: model.zoom, pan: model.pan, rotation: model.rotation, rotationEpoch: model.rotationEpoch,
                            onCtrlScrollZoom: { f, a in model.applyScrollZoom(factor: f, anchor: a) },
                            onScrollStep: { d in model.step(d) })
                 if missing {
@@ -1141,14 +1145,14 @@ struct BlinkPane: View {
                 if model.showDiff {
                     CanvasPane(imageA: model.diffImage, imageB: nil,
                                showA: true, showB: false,
-                               zoom: model.zoom, pan: model.pan, rotation: model.rotation,
+                               zoom: model.zoom, pan: model.pan, rotation: model.rotation, rotationEpoch: model.rotationEpoch,
                                onCtrlScrollZoom: { f, a in model.applyScrollZoom(factor: f, anchor: a) },
                            onScrollStep: { d in model.step(d) })
                     if model.diffImage == nil { ProgressView().controlSize(.small) }
                 } else {
                     CanvasPane(imageA: model.imageA, imageB: model.imageB,
                                blend: model.blend, showA: true, showB: true,
-                               zoom: model.zoom, pan: model.pan, rotation: model.rotation,
+                               zoom: model.zoom, pan: model.pan, rotation: model.rotation, rotationEpoch: model.rotationEpoch,
                                onCtrlScrollZoom: { f, a in model.applyScrollZoom(factor: f, anchor: a) },
                            onScrollStep: { d in model.step(d) })
                 }
@@ -1200,7 +1204,7 @@ struct SoloPane: View {
             ZStack {
                 CanvasPane(imageA: currentImage,
                            imageB: nil, showA: true, showB: false,
-                           zoom: model.zoom, pan: model.pan, rotation: model.rotation,
+                           zoom: model.zoom, pan: model.pan, rotation: model.rotation, rotationEpoch: model.rotationEpoch,
                            onCtrlScrollZoom: { f, a in model.applyScrollZoom(factor: f, anchor: a) },
                            onScrollStep: { d in model.step(d) })
                 if isMissing {

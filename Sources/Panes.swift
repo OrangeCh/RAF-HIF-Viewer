@@ -34,6 +34,21 @@ final class CanvasNSView: NSView {
     /// 后者要把几千万像素过一遍 CPU，还要多占一份内存，转一下就会卡住。
     var rotation: Int = 0 { didSet { needsLayout = true } }
 
+    /// 每次「用户主动旋转」时由 model 递增。只有它变了才放动画 ——
+    /// 换照片时旋转角也可能变（每张照片各自记着角度），那种不该有动画。
+    var rotationEpoch: Int = 0
+
+    private var lastAnimatedEpoch: Int = 0
+    /// 上一次真正写进图层的几何。完全一致就跳过 —— 重复写一遍
+    /// （且关了隐式动画）会把正在播的旋转动画取消掉。
+    private struct GeometryKey: Equatable {
+        var w: CGFloat, h: CGFloat, cx: CGFloat, cy: CGFloat, angle: CGFloat
+    }
+    private var lastGeometry: GeometryKey?
+
+    /// 旋转动画时长
+    static let rotationDuration: CFTimeInterval = 0.22
+
     /// 旋转之后在画布上呈现的宽高：90° / 270° 时宽高互换。
     ///
     /// 适应窗口、缩放锚点、平移边界都得按这个尺寸算，不能再用原图的宽高。
@@ -172,6 +187,7 @@ final class CanvasNSView: NSView {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             layerA.bounds = .zero; layerB.bounds = .zero
             CATransaction.commit()
+            lastGeometry = nil
             return
         }
         let iw = CGFloat(img.width), ih = CGFloat(img.height)
@@ -190,8 +206,22 @@ final class CanvasNSView: NSView {
         // 平面坐标里正角度是逆时针，要顺时针转就得取负
         let angle = -CGFloat(rotation) * .pi / 180
 
+        let animate = rotationEpoch != lastAnimatedEpoch
+        if animate { lastAnimatedEpoch = rotationEpoch }
+
+        let key = GeometryKey(w: w, h: h, cx: cx, cy: cy, angle: angle)
+        if !animate, key == lastGeometry { return }   // 别去打断正在播的动画
+        lastGeometry = key
+
         CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        // 平时一律关掉隐式动画（缩放 / 拖拽要跟手）；
+        // 只有旋转这种「离散的一下」才放动画。
+        CATransaction.setDisableActions(!animate)
+        if animate {
+            CATransaction.setAnimationDuration(Self.rotationDuration)
+            CATransaction.setAnimationTimingFunction(
+                CAMediaTimingFunction(name: .easeInEaseOut))
+        }
         for l in [layerA, layerB] {
             l.anchorPoint = CGPoint(x: 0.5, y: 0.5)
             l.bounds = CGRect(x: 0, y: 0, width: w, height: h)
@@ -213,6 +243,8 @@ struct CanvasPane: NSViewRepresentable {
     var pan: CGSize = .zero
     /// 查看旋转角：顺时针 0 / 90 / 180 / 270
     var rotation: Int = 0
+    /// 用户主动旋转的计数（用来决定要不要放动画）
+    var rotationEpoch: Int = 0
     /// Ctrl + 滚轮缩放：(倍率, 锚点)
     var onCtrlScrollZoom: ((CGFloat, CGPoint) -> Void)? = nil
     /// 普通滚轮翻页：(+1 下一张 / -1 上一张)
@@ -231,6 +263,7 @@ struct CanvasPane: NSViewRepresentable {
         v.zoom = zoom
         v.pan = pan
         v.rotation = rotation
+        v.rotationEpoch = rotationEpoch
     }
 }
 

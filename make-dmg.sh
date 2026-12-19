@@ -10,7 +10,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 APPNAME="RAF-HIF 对照查看器"
-VERSION="1.1"
+VERSION="1.1.1"
 VOLNAME="$APPNAME $VERSION"
 APP="$ROOT/build/$APPNAME.app"
 OUT="$ROOT/build/$APPNAME $VERSION.dmg"
